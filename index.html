@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mzanzi Fight 2D - Real Fighters</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+body{background:#111;color:white;text-align:center}
+.hidden{display:none!important}
+.card{background:#1f2937;border-radius:16px;padding:14px;margin:10px auto;max-width:520px}
+input{width:100%;padding:12px;border-radius:10px;border:none;margin-top:8px;color:black}
+.btn{width:100%;padding:12px;border:none;border-radius:12px;font-weight:bold;margin-top:8px;cursor:pointer}
+.btn-red{background:#ef4444;color:white}
+.btn-green{background:#22c55e;color:white}
+.btn-grey{background:#475569;color:white}
+.btn-yellow{background:#facc15;color:black}
+canvas{background:linear-gradient(#87ceeb,#1f2937);border-radius:14px;width:100%;max-width:500px;height:300px;display:block;margin:10px auto}
+.ctrls{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.ctrls button{padding:14px 12px;border:none;border-radius:12px;font-weight:bold;font-size:16px;cursor:pointer}
+.hpbar{background:#333;height:16px;border-radius:10px;overflow:hidden}
+.hpfill{height:100%;transition:width 0.2s}
+</style>
+</head>
+<body>
+<h1>🥊 MZANZI FIGHT 2D</h1>
+<p>Real Fighters • Tournament for 5 • NO Login • FREE</p>
+
+<div id="setup" class="card">
+<input id="myName" placeholder="Your name">
+<input id="roomCode" placeholder="Room Code e.g. 1234">
+<button class="btn btn-red" onclick="beHost()">🎤 HOST - Create</button>
+<button class="btn btn-green" onclick="beJoin()">📱 JOIN</button>
+<p style="font-size:12px;color:#94a3b8">HOST Hotspot ON. Others connect. Same Room Code.</p>
+<p id="status">Not connected</p>
+</div>
+
+<div id="lobby" class="card hidden">
+<h2>Room <span id="roomShow"></span> - <span id="roleShow"></span></h2>
+<p>Players <span id="countShow">1</span>/5 - Tournament: Winner stays!</p>
+<div id="playersList"></div>
+<div id="hostStart" class="hidden"><button class="btn btn-red" onclick="startTournament()">🥊 START TOURNAMENT</button></div>
+<p style="font-size:12px">First 2 fight. Winner stays, next player joins. Last champion wins 👑</p>
+</div>
+
+<div id="arena" class="card hidden">
+<div style="display:flex;gap:10px">
+<div style="flex:1;text-align:left"><b id="p1Name">P1</b><div class="hpbar"><div id="hp1" class="hpfill" style="width:100%;background:#22c55e"></div></div><span id="hp1Txt">100</span></div>
+<div style="flex:1;text-align:right"><b id="p2Name">P2</b><div class="hpbar"><div id="hp2" class="hpfill" style="width:100%;background:#22c55e"></div></div><span id="hp2Txt">100</span></div>
+</div>
+<h2 id="fightMsg">FIGHT!</h2>
+<canvas id="gameCanvas" width="500" height="300"></canvas>
+<div id="myControls">
+<p id="myTurn">You are Spectator - Watch!</p>
+<div class="ctrls">
+<button style="background:#475569;color:white" onclick="move(-1)">◀ LEFT</button>
+<button style="background:#475569;color:white" onclick="move(1)">RIGHT ▶</button>
+<button style="background:#22c55e;color:white" onclick="doJump()">⬆ JUMP</button>
+<button style="background:#ef4444;color:white" onclick="doPunch()">👊 PUNCH</button>
+<button style="background:#f97316;color:white" onclick="doKick()">🦵 KICK</button>
+<button style="background:#3b82f6;color:white" onclick="doBlock()">🛡️ BLOCK</button>
+</div>
+</div>
+<div id="winnerBanner" style="display:none;background:linear-gradient(90deg,#facc15,#f97316);color:black;padding:12px;border-radius:12px;font-weight:bold;margin-top:10px">👑 WINNER!</div>
+<button class="btn btn-yellow" id="nextBtn" style="display:none" onclick="nextFight()">➡ NEXT FIGHT</button>
+<button class="btn btn-grey" onclick="location.reload()">Leave</button>
+</div>
+
+<script>
+var peer=null, conns=[], hostConn=null, myName="Player", room="", isHost=false;
+var players={}, order=[], fightIdx=0, fighters=[];
+var canvas=document.getElementById("gameCanvas"), ctx=canvas.getContext("2d");
+var f1={x:100,y:220,hp:100,pose:"idle",punch:0,kick:0,block:false,jump:0,color:"#ef4444",name:"P1"};
+var f2={x:360,y:220,hp:100,pose:"idle",punch:0,kick:0,block:false,jump:0,color:"#3b82f6",name:"P2"};
+var mySide="spectator";
+var audioCtx=null;
+function sfx(t){ try{ if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)(); var o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.connect(g); g.connect(audioCtx.destination); o.frequency.value=t==="punch"?140:t==="kick"?80:t==="ko"?60:500; o.type="square"; g.gain.value=0.25; o.start(); o.stop(audioCtx.currentTime+0.15);}catch(e){} }
+function beHost(){ myName=document.getElementById("myName").value.trim()||"Player1"; room=document.getElementById("roomCode").value.trim()||"1234"; isHost=true; peer=new Peer("mzansifight2d-"+room); peer.on("open", function(){ players[myName]={hp:100}; showLobby(); broadcast(); }); peer.on("connection", function(c){ conns.push(c); c.on("data", function(d){ handleData(d,c); }); c.on("open", function(){ c.send({type:"players",players:players}); }); }); }
+function beJoin(){ myName=document.getElementById("myName").value.trim()||"Player"+Math.floor(Math.random()*99); room=document.getElementById("roomCode").value.trim()||"1234"; isHost=false; peer=new Peer(); peer.on("open", function(){ hostConn=peer.connect("mzansifight2d-"+room); hostConn.on("open", function(){ hostConn.send({type:"join",name:myName}); showLobby(); }); hostConn.on("data", function(d){ handleData(d); }); }); }
+function showLobby(){ document.getElementById("setup").classList.add("hidden"); document.getElementById("lobby").classList.remove("hidden"); document.getElementById("roomShow").innerText=room; document.getElementById("roleShow").innerText=isHost?"HOST":"PLAYER"; document.getElementById("hostStart").classList.toggle("hidden",!isHost); renderPlayers(); }
+function renderPlayers(){ var h="",c=0; for(var n in players){ c++; h+="<div style='background:#334155;padding:8px;border-radius:10px;margin:5px'>"+n+"</div>"; } document.getElementById("playersList").innerHTML=h; document.getElementById("countShow").innerText=c; }
+function broadcast(){ var m={type:"players",players:players}; for(var i=0;i<conns.length;i++){ try{conns[i].send(m);}catch(e){} } renderPlayers(); }
+function handleData(d,c){
+ if(d.type==="join"){ if(!players[d.name]) players[d.name]={hp:100}; broadcast(); }
+ if(d.type==="players"){ players=d.players; renderPlayers(); }
+ if(d.type==="start"){ order=d.order; startFightUI(); }
+ if(d.type==="move"){ if(d.side==="left") f1.x+=d.dx; else f2.x+=d.dx; }
+ if(d.type==="action"){ if(d.side==="left") applyAction(f1,f2,d.act); else applyAction(f2,f1,d.act); }
+ if(d.type==="next"){ fightIdx=d.idx; startFightUI(); }
+}
+function startTournament(){ order=Object.keys(players); fightIdx=0; for(var i=0;i<conns.length;i++){ try{conns[i].send({type:"start",order:order});}catch(e){} } startFightUI(); }
+function startFightUI(){
+ document.getElementById("lobby").classList.add("hidden");
+ document.getElementById("arena").classList.remove("hidden");
+ document.getElementById("winnerBanner").style.display="none";
+ document.getElementById("nextBtn").style.display="none";
+ if(order.length<2){ document.getElementById("fightMsg").innerText="Need 2 players!"; return; }
+ var p1=order[fightIdx%order.length], p2=order[(fightIdx+1)%order.length];
+ if(p1===p2) p2=order[0];
+ f1={x:100,y:220,hp:100,pose:"idle",punch:0,kick:0,block:false,jump:0,color:"#ef4444",name:p1};
+ f2={x:360,y:220,hp:100,pose:"idle",punch:0,kick:0,block:false,jump:0,color:"#3b82f6",name:p2};
+ document.getElementById("p1Name").innerText=p1; document.getElementById("p2Name").innerText=p2;
+ if(myName===p1) mySide="left"; else if(myName===p2) mySide="right"; else mySide="spectator";
+ document.getElementById("myTurn").innerText=mySide==="spectator"?"You are Spectator - Watch! "+p1+" vs "+p2:"YOU ARE FIGHTING! You are "+(mySide==="left"?"RED (Left)":"BLUE (Right)");
+ updateHP();
+}
+function updateHP(){
+ document.getElementById("hp1").style.width=f1.hp+"%"; document.getElementById("hp1Txt").innerText=Math.max(0,Math.round(f1.hp));
+ document.getElementById("hp2").style.width=f2.hp+"%"; document.getElementById("hp2Txt").innerText=Math.max(0,Math.round(f2.hp));
+ document.getElementById("hp1").style.background=f1.hp>50?"#22c55e":f1.hp>20?"#facc15":"#ef4444";
+ document.getElementById("hp2").style.background=f2.hp>50?"#22c55e":f2.hp>20?"#facc15":"#ef4444";
+}
+function move(dx){
+ if(mySide==="spectator") return;
+ var f=mySide==="left"?f1:f2; f.x+=dx*20; if(f.x<20) f.x=20; if(f.x>450) f.x=450;
+ var m={type:"move",side:mySide,dx:dx*20}; if(isHost){ for(var i=0;i<conns.length;i++){ try{conns[i].send(m);}catch(e){} } } else { hostConn.send(m); }
+}
+function doJump(){ if(mySide==="spectator") return; var f=mySide==="left"?f1:f2; f.jump=15; sendAction("jump"); }
+function doPunch(){ if(mySide==="spectator") return; sendAction("punch"); }
+function doKick(){ if(mySide==="spectator") return; sendAction("kick"); }
+function doBlock(){ if(mySide==="spectator") return; sendAction("block"); }
+function sendAction(act){
+ var m={type:"action",side:mySide,act:act};
+ if(isHost){ if(mySide==="left") applyAction(f1,f2,act); else applyAction(f2,f1,act); for(var i=0;i<conns.length;i++){ try{conns[i].send(m);}catch(e){} } } else { hostConn.send(m); }
+}
+function applyAction(att, def, act){
+ if(act==="block"){ att.block=true; setTimeout(function(){ att.block=false; },800); return; }
+ if(act==="jump"){ att.jump=15; return; }
+ if(act==="punch"){ att.punch=10; }
+ if(act==="kick"){ att.kick=12; }
+ var dist=Math.abs(att.x-def.x);
+ if(dist<90){
+   if(def.block){ return; }
+   var dmg=act==="punch"?10:15;
+   def.hp-=dmg; sfx(act);
+   def.x+=att.x<def.x?20:-20;
+   updateHP();
+   if(def.hp<=0){
+     var winner=att.name;
+     document.getElementById("fightMsg").innerText="KO! "+winner+" WINS!";
+     document.getElementById("winnerBanner").innerText="👑 "+winner+" WINS! 👑";
+     document.getElementById("winnerBanner").style.display="block";
+     sfx("ko");
+     if(isHost) document.getElementById("nextBtn").style.display="block";
+   }
+ } else { sfx("punch"); }
+}
+function nextFight(){
+ fightIdx++;
+ var m={type:"next",idx:fightIdx};
+ for(var i=0;i<conns.length;i++){ try{conns[i].send(m);}catch(e){} }
+ startFightUI();
+}
+function drawFighter(f, facing){
+ ctx.save(); ctx.translate(f.x, f.y - (f.jump>0?f.jump*2:0));
+ ctx.fillStyle=f.color;
+ ctx.fillRect(-12,0,24,50);
+ ctx.beginPath(); ctx.arc(0,-20,16,0,Math.PI*2); ctx.fill();
+ ctx.fillStyle="white"; ctx.fillRect(-10,-26,20,5);
+ if(f.block){ ctx.strokeStyle="#22c55e"; ctx.lineWidth=5; ctx.strokeRect(-22,-35,44,90); }
+ if(f.punch>0){ ctx.fillStyle=f.color; ctx.fillRect(facing>0?12:-32, -5, 20, 10); }
+ if(f.kick>0){ ctx.fillStyle="#111"; ctx.fillRect(facing>0?12:-32, 30, 26, 10); }
+ ctx.fillStyle="#111"; ctx.fillRect(-10,50,8,20); ctx.fillRect(2,50,8,20);
+ ctx.restore();
+ if(f.punch>0) f.punch--;
+ if(f.kick>0) f.kick--;
+ if(f.jump>0) f.jump--;
+}
+function loop(){
+ ctx.clearRect(0,0,500,300);
+ ctx.fillStyle="#14532d"; ctx.fillRect(0,270,500,30);
+ ctx.fillStyle="white"; ctx.font="bold 14px Arial"; ctx.fillText("MZANZI ARENA", 200, 20);
+ drawFighter(f1, 1); drawFighter(f2, -1);
+ requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
